@@ -1,0 +1,104 @@
+name: Build Odysseus Desktop Package
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write          # needed for creating releases
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+
+      - name: Checkout packaging repo
+        uses: actions/checkout@v4
+
+      - name: Clone latest Odysseus upstream
+        run: |
+          git clone --depth 1 https://github.com/pewdiepie-archdaemon/odysseus.git odysseus-build
+          UPSTREAM_SHA=$(git -C odysseus-build rev-parse --short HEAD)
+          echo "UPSTREAM_SHA=$UPSTREAM_SHA" >> "$GITHUB_ENV"
+          echo "Cloned upstream at $UPSTREAM_SHA"
+
+      - name: Inject packaging files
+        run: |
+          cp odysseus-launch.sh  odysseus-build/
+          cp install.sh          odysseus-build/
+          chmod +x odysseus-build/odysseus-launch.sh odysseus-build/install.sh
+
+      - name: Generate icon
+        run: |
+          pip install --quiet Pillow
+          python3 -c "
+          from PIL import Image
+          img = Image.open('odysseus-build/docs/odysseus.jpg')
+          img = img.resize((256, 256), Image.LANCZOS)
+          img.save('odysseus-build/odysseus-icon.png')
+          "
+
+      - name: Determine version string
+        id: version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF#refs/tags/}"
+          else
+            VER="dev-$(date +%Y%m%d)-${UPSTREAM_SHA}"
+          fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "Version: $VER"
+
+      - name: Create tarball
+        run: |
+          VER="${{ steps.version.outputs.version }}"
+          tar czf "odysseus-desktop-${VER}-linux.tar.gz" \
+            --exclude='.git' \
+            --exclude='__pycache__' \
+            --exclude='*.pyc' \
+            --exclude='venv' \
+            --exclude='data' \
+            --exclude='node_modules' \
+            --transform "s|^odysseus-build|odysseus-desktop|" \
+            odysseus-build
+          ls -lh odysseus-desktop-*.tar.gz
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: odysseus-desktop-${{ steps.version.outputs.version }}
+          path: odysseus-desktop-*.tar.gz
+          retention-days: 30
+
+      - name: Create GitHub Release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Odysseus Desktop ${{ steps.version.outputs.version }}
+          body: |
+            ## Odysseus Desktop ${{ steps.version.outputs.version }}
+
+            Built from upstream Odysseus commit `${{ env.UPSTREAM_SHA }}`.
+
+            ### Install
+            ```bash
+            tar xzf odysseus-desktop-*.tar.gz
+            cd odysseus-desktop
+            ./install.sh
+            ```
+
+            ### What's included
+            - Latest Odysseus source from upstream
+            - Smart launcher with auto-shutdown, duplicate detection, and auto-update
+            - Desktop entry (shows up in your app menu)
+            - Sandboxed Python venv (no system contamination)
+
+            ### Requirements
+            - Python 3.11+
+            - LibreWolf
+            - Linux with a desktop environment
+          files: odysseus-desktop-*.tar.gz
+          draft: false
+          prerelease: ${{ !startsWith(github.ref, 'refs/tags/v') }}

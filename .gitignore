@@ -1,0 +1,13 @@
+# Odysseus Desktop — packaging repo
+# The odysseus source is cloned at install/build time,
+# not tracked here.
+venv/
+data/
+*.pyc
+__pycache__/
+.env
+*.egg-info/
+logs/
+node_modules/
+*.tar.gz
+odysseus-build/
